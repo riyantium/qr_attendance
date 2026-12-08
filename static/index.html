@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Smart Attendance Basic</title>
+<style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem}button,input{padding:.6rem;margin:.25rem}pre{background:#f3f4f6;padding:1rem;overflow:auto}.card{border:1px solid #ddd;border-radius:8px;padding:1rem;margin:1rem 0}</style>
+<h1>Smart Attendance Basic</h1>
+<p>This demo uses a real backend. BLE is represented by a session identifier until native mobile BLE is connected.</p>
+<div class="card"><h2>1. Demo login</h2><button onclick="login('faculty-1')">Faculty</button><button onclick="login('student-1')">Student 1</button><button onclick="login('student-2')">Student 2</button><pre id="user"></pre></div>
+<div class="card"><h2>2. Faculty</h2><button onclick="start()">Start session</button><button onclick="qr()">Get QR token</button><button onclick="code()">Create fallback code for Student 1</button><pre id="faculty"></pre></div>
+<div class="card"><h2>3. Student QR + BLE</h2><input id="qrToken" placeholder="paste QR token"><input id="bleId" placeholder="paste BLE id"><button onclick="verify()">Verify attendance</button><pre id="student"></pre></div>
+<script>
+let token='',session=null,codeData=null;
+async function call(path,options={}){options.headers={...(options.headers||{}),...(token?{Authorization:'Bearer '+token}:{})};if(options.body){options.headers['Content-Type']='application/json'}const r=await fetch(path,options);const j=await r.json();if(!r.ok)throw new Error(j.detail||'Request failed');return j}
+async function login(id){try{const j=await call('/auth/demo-login',{method:'POST',body:JSON.stringify({user_id:id})});token=j.access_token;document.querySelector('#user').textContent=JSON.stringify(j.user,null,2)}catch(e){show('user',e)}}
+async function start(){try{session=await call('/sessions/start',{method:'POST',body:JSON.stringify({subject:'Data Structures'})});show('faculty',session)}catch(e){show('faculty',e)}}
+async function qr(){try{const j=await call('/sessions/'+session.session_id+'/qr');document.querySelector('#qrToken').value=j.qr_token;show('faculty',j)}catch(e){show('faculty',e)}}
+async function code(){try{codeData=await call('/faculty-codes',{method:'POST',body:JSON.stringify({student_id:'student-1'})});show('faculty',codeData)}catch(e){show('faculty',e)}}
+async function verify(){try{const j=await call('/attendance/verify',{method:'POST',body:JSON.stringify({qr_token:document.querySelector('#qrToken').value,ble_id:document.querySelector('#bleId').value,ble_challenge:crypto.randomUUID()+crypto.randomUUID()})});show('student',j)}catch(e){show('student',e)}}
+function show(id,v){document.querySelector('#'+id).textContent=v instanceof Error?v.message:JSON.stringify(v,null,2)}
+</script>
+
