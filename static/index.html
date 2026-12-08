@@ -1,21 +1,83 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<title>Smart Attendance Basic</title>
-<style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem}button,input{padding:.6rem;margin:.25rem}pre{background:#f3f4f6;padding:1rem;overflow:auto}.card{border:1px solid #ddd;border-radius:8px;padding:1rem;margin:1rem 0}</style>
-<h1>Smart Attendance Basic</h1>
-<p>This demo uses a real backend. BLE is represented by a session identifier until native mobile BLE is connected.</p>
-<div class="card"><h2>1. Demo login</h2><button onclick="login('faculty-1')">Faculty</button><button onclick="login('student-1')">Student 1</button><button onclick="login('student-2')">Student 2</button><pre id="user"></pre></div>
-<div class="card"><h2>2. Faculty</h2><button onclick="start()">Start session</button><button onclick="qr()">Get QR token</button><button onclick="code()">Create fallback code for Student 1</button><pre id="faculty"></pre></div>
-<div class="card"><h2>3. Student QR + BLE</h2><input id="qrToken" placeholder="paste QR token"><input id="bleId" placeholder="paste BLE id"><button onclick="verify()">Verify attendance</button><pre id="student"></pre></div>
-<script>
-let token='',session=null,codeData=null;
-async function call(path,options={}){options.headers={...(options.headers||{}),...(token?{Authorization:'Bearer '+token}:{})};if(options.body){options.headers['Content-Type']='application/json'}const r=await fetch(path,options);const j=await r.json();if(!r.ok)throw new Error(j.detail||'Request failed');return j}
-async function login(id){try{const j=await call('/auth/demo-login',{method:'POST',body:JSON.stringify({user_id:id})});token=j.access_token;document.querySelector('#user').textContent=JSON.stringify(j.user,null,2)}catch(e){show('user',e)}}
-async function start(){try{session=await call('/sessions/start',{method:'POST',body:JSON.stringify({subject:'Data Structures'})});show('faculty',session)}catch(e){show('faculty',e)}}
-async function qr(){try{const j=await call('/sessions/'+session.session_id+'/qr');document.querySelector('#qrToken').value=j.qr_token;show('faculty',j)}catch(e){show('faculty',e)}}
-async function code(){try{codeData=await call('/faculty-codes',{method:'POST',body:JSON.stringify({student_id:'student-1'})});show('faculty',codeData)}catch(e){show('faculty',e)}}
-async function verify(){try{const j=await call('/attendance/verify',{method:'POST',body:JSON.stringify({qr_token:document.querySelector('#qrToken').value,ble_id:document.querySelector('#bleId').value,ble_challenge:crypto.randomUUID()+crypto.randomUUID()})});show('student',j)}catch(e){show('student',e)}}
-function show(id,v){document.querySelector('#'+id).textContent=v instanceof Error?v.message:JSON.stringify(v,null,2)}
-</script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Attendance Prototype</title>
+  <style>
+    :root{font:16px system-ui,sans-serif;color:#172033;background:#f5f7fb}body{max-width:1050px;margin:0 auto;padding:24px}h1{margin-top:0;color:#173b75}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.card{background:white;border:1px solid #d9e1ef;border-radius:12px;padding:18px;box-shadow:0 2px 8px #17203310}button,input{font:inherit;padding:9px 11px;margin:4px;border-radius:7px;border:1px solid #b9c7dc}button{background:#173b75;color:white;cursor:pointer}button.secondary{background:white;color:#173b75}.notice{background:#fff4d6;border:1px solid #e9c873;padding:10px;border-radius:8px}.ok{color:#176b3a}.bad{color:#a62828}pre{white-space:pre-wrap;overflow:auto;background:#f1f4f9;border-radius:8px;padding:10px;min-height:24px}canvas{max-width:100%;border:1px solid #d9e1ef;margin:8px 0}.hidden{display:none}video{width:100%;max-width:440px;border-radius:8px;border:2px solid #173b75}.small{font-size:.9rem;color:#59677e}.row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+  </style>
+</head>
+<body>
+  <h1>Smart Attendance - Working Prototype</h1>
+  <p class="notice"><b>Prototype boundary:</b> QR verification is real. BLE is represented by the session BLE identifier in this browser demo; real Bluetooth advertising/scanning requires the native mobile app.</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Login</h2>
+      <p class="small">Use separate browser tabs for faculty and student testing.</p>
+      <div class="row"><button onclick="login('faculty-1')">Faculty</button><button onclick="login('student-1')">Student 1</button><button onclick="login('student-2')">Student 2</button><button onclick="login('admin-1')">Admin</button></div>
+      <pre id="user">Not logged in.</pre>
+    </section>
+
+    <section class="card">
+      <h2>2. Faculty session</h2>
+      <input id="subject" value="Data Structures" aria-label="Subject">
+      <button onclick="startSession()">Start session</button>
+      <button class="secondary" onclick="getQR()">Refresh QR</button>
+      <canvas id="qr" width="300" height="300" aria-label="Attendance QR"></canvas>
+      <p class="small">Students must use the current token. It expires after 30 seconds.</p>
+      <pre id="faculty">No session.</pre>
+      <button class="secondary" onclick="loadAttendance()">Refresh attendance</button>
+      <pre id="report"></pre>
+    </section>
+
+    <section class="card">
+      <h2>3. Student QR + BLE test</h2>
+      <button onclick="startCamera()">Scan QR with camera</button>
+      <button class="secondary" onclick="stopCamera()">Stop camera</button>
+      <video id="video" class="hidden" playsinline muted></video>
+      <input id="qrToken" placeholder="QR token" style="width:calc(100% - 32px)">
+      <input id="bleId" placeholder="Paste session BLE ID" style="width:calc(100% - 32px)">
+      <button onclick="verifyAttendance()">Verify attendance</button>
+      <pre id="student">Log in as a student, scan the QR, and paste the BLE ID shown in the faculty panel.</pre>
+    </section>
+
+    <section class="card">
+      <h2>4. Faculty fallback code</h2>
+      <button onclick="createCode()">Create code for Student 1</button>
+      <input id="codeId" placeholder="Code ID" style="width:calc(100% - 32px)">
+      <input id="fallbackCode" placeholder="6-digit code" maxlength="6">
+      <button onclick="verifyFallback()">Student enters code</button>
+      <button class="secondary" onclick="confirmFallback()">Faculty confirms</button>
+      <pre id="fallback">The student must be physically checked before faculty confirmation.</pre>
+    </section>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <script>
+    let accessToken='', session=null, qrTimer=null, cameraStream=null, cameraFrame=0;
+    const $ = id => document.getElementById(id);
+    function show(id, value){$(id).textContent=value instanceof Error?value.message:JSON.stringify(value,null,2)}
+    async function api(path, options={}){
+      options.headers={...(options.headers||{}),...(accessToken?{Authorization:'Bearer '+accessToken}:{})};
+      if(options.body) options.headers['Content-Type']='application/json';
+      const response=await fetch(path, options); const data=await response.json();
+      if(!response.ok) throw new Error(data.detail||'Request failed'); return data;
+    }
+    async function login(id){try{const data=await api('/auth/demo-login',{method:'POST',body:JSON.stringify({user_id:id})});accessToken=data.access_token;show('user',data.user)}catch(e){show('user',e)}}
+    async function startSession(){try{session=await api('/sessions/start',{method:'POST',body:JSON.stringify({subject:$('subject').value})});$('bleId').value=session.ble_id;show('faculty',session);await getQR()}catch(e){show('faculty',e)}}
+    async function getQR(){try{if(!session) throw new Error('Start a session first');const data=await api('/sessions/'+session.session_id+'/qr');$('qrToken').value=data.qr_token;drawQR(data.qr_token);show('faculty',{...session,...data,ble_id:session.ble_id});clearTimeout(qrTimer);qrTimer=setTimeout(getQR,30000)}catch(e){show('faculty',e)}}
+    function drawQR(value){const q=qrcode(0,'M');q.addData(value);q.make();const canvas=$('qr'),ctx=canvas.getContext('2d'),n=q.getModuleCount(),size=Math.floor(Math.min(canvas.width,canvas.height)/n);ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000';for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))ctx.fillRect(c*size,r*size,size,size)}
+    async function verifyAttendance(){try{const data=await api('/attendance/verify',{method:'POST',body:JSON.stringify({qr_token:$('qrToken').value.trim(),ble_id:$('bleId').value.trim(),ble_challenge:crypto.randomUUID()+crypto.randomUUID()})});show('student',data)}catch(e){show('student',e)}}
+    async function createCode(){try{const data=await api('/faculty-codes',{method:'POST',body:JSON.stringify({student_id:'student-1'})});$('codeId').value=data.code_id;$('fallbackCode').value=data.code;show('fallback',data)}catch(e){show('fallback',e)}}
+    async function verifyFallback(){try{const data=await api('/faculty-codes/'+$('codeId').value+'/verify',{method:'POST',body:JSON.stringify({code:$('fallbackCode').value})});show('fallback',data)}catch(e){show('fallback',e)}}
+    async function confirmFallback(){try{const data=await api('/faculty-codes/'+$('codeId').value+'/confirm',{method:'POST'});show('fallback',data)}catch(e){show('fallback',e)}}
+    async function loadAttendance(){try{if(!session) throw new Error('Start a session first');show('report',await api('/attendance/'+session.session_id))}catch(e){show('report',e)}}
+    async function startCamera(){try{if(!navigator.mediaDevices?.getUserMedia||!window.jsQR)throw new Error('Camera QR scanning is unavailable. Paste the token instead.');cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});const video=$('video');video.srcObject=cameraStream;video.classList.remove('hidden');await video.play();const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});const scan=()=>{if(!cameraStream)return;if(video.videoWidth){canvas.width=video.videoWidth;canvas.height=video.videoHeight;ctx.drawImage(video,0,0);const image=ctx.getImageData(0,0,canvas.width,canvas.height),result=jsQR(image.data,image.width,image.height);if(result?.data){$('qrToken').value=result.data;stopCamera();show('student',{message:'QR scanned. Paste or select the BLE ID, then verify.'});return}}cameraFrame=requestAnimationFrame(scan)};scan()}catch(e){show('student',e)}}
+    function stopCamera(){if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}cancelAnimationFrame(cameraFrame);$('video').classList.add('hidden')}
+  </script>
+</body>
+</html>
 
