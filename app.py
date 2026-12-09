@@ -8,6 +8,7 @@ import os
 import secrets
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Literal
 
@@ -198,7 +199,9 @@ def demo_login(request: LoginRequest) -> dict:
 def start_session(request: StartSessionRequest, faculty: sqlite3.Row = Depends(require("faculty", "admin"))) -> dict:
     session_id = "sess_" + secrets.token_urlsafe(9)
     nonce = secrets.token_urlsafe(24)
-    ble_id = secrets.token_hex(16)
+    # A UUID is used as the temporary BLE service identifier so native clients
+    # can filter scans without trusting a user-entered RSSI value.
+    ble_id = str(uuid.uuid4())
     opened = now()
     with db() as connection:
         connection.execute(
